@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>오늘의 진짜 정보판 — 정적·동적 하이브리드 모니터링</title>
+  <title>오늘의 진짜 정보판 — 공개 동적 데이터 모니터링</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -12,8 +12,8 @@
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">T4</div>
         <div>
-          <h1>오늘의 진짜 정보판 (Hybrid)</h1>
-          <p>정적 직접 조회(환율·기온) + Cloudflare Pages 동적 API(코스피·코스닥·주가·나스닥·다우존스)</p>
+          <h1>오늘의 진짜 정보판</h1>
+          <p>비개인 공개 동적 데이터 조회 · 장애 폴백(stale) · 일별 저장 및 전일 대비 계산</p>
         </div>
       </div>
 
@@ -38,14 +38,9 @@
         <div class="signal-bar">
           <label for="signalSelect">추적 대상 선택</label>
           <select id="signalSelect" class="select">
-            <option value="usd-krw">원/달러 환율 USD/KRW (정적 직접 조회)</option>
-            <option value="seoul-temperature-c">서울 현재 기온 °C (정적 직접 조회)</option>
-            <option value="kospi">코스피 KOSPI (동적 /api/market)</option>
-            <option value="kosdaq">코스닥 KOSDAQ (동적 /api/market)</option>
-            <option value="samsung">삼성전자 005930.KS (동적 /api/market)</option>
-            <option value="skhynix">SK하이닉스 000660.KS (동적 /api/market)</option>
-            <option value="nasdaq">나스닥 NASDAQ (동적 /api/market)</option>
-            <option value="dow">다우존스 DOW (동적 /api/market)</option>
+            <option value="usd-krw">원/달러 환율 (USD/KRW)</option>
+            <option value="jpy-krw-100">원/100엔 환율 (100 JPY/KRW)</option>
+            <option value="seoul-temperature-c">서울 현재 기온 (°C)</option>
           </select>
         </div>
 

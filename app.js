@@ -10,80 +10,30 @@
       title: "원/달러 환율 (USD/KRW)",
       unit: "KRW",
       mode: "direct",
-      routeLabel: "정적 직접 조회 (브라우저 CORS)",
+      routeLabel: "공개 CORS 직접 조회",
       source_name: "ExchangeRate-API Open Access",
       source_url: "https://open.er-api.com/v6/latest/USD",
       endpoint: "https://open.er-api.com/v6/latest/USD"
+    },
+    "jpy-krw-100": {
+      signal_id: "jpy-krw-100",
+      title: "원/100엔 환율 (100 JPY/KRW)",
+      unit: "KRW",
+      mode: "direct",
+      routeLabel: "공개 CORS 직접 조회",
+      source_name: "ExchangeRate-API Open Access",
+      source_url: "https://open.er-api.com/v6/latest/JPY",
+      endpoint: "https://open.er-api.com/v6/latest/JPY"
     },
     "seoul-temperature-c": {
       signal_id: "seoul-temperature-c",
       title: "서울 현재 기온 (°C)",
       unit: "°C",
       mode: "direct",
-      routeLabel: "정적 직접 조회 (브라우저 CORS)",
+      routeLabel: "공개 CORS 직접 조회",
       source_name: "Open-Meteo Seoul Weather API",
       source_url: "https://open-meteo.com/en/docs",
       endpoint: "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul"
-    },
-    "kospi": {
-      signal_id: "kospi",
-      title: "코스피 지수 (KOSPI)",
-      unit: "pt",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/%5EKS11/",
-      symbol: "^KS11"
-    },
-    "kosdaq": {
-      signal_id: "kosdaq",
-      title: "코스닥 지수 (KOSDAQ)",
-      unit: "pt",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/%5EKQ11/",
-      symbol: "^KQ11"
-    },
-    "samsung": {
-      signal_id: "samsung",
-      title: "삼성전자 (005930.KS)",
-      unit: "KRW",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/005930.KS/",
-      symbol: "005930.KS"
-    },
-    "skhynix": {
-      signal_id: "skhynix",
-      title: "SK하이닉스 (000660.KS)",
-      unit: "KRW",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/000660.KS/",
-      symbol: "000660.KS"
-    },
-    "nasdaq": {
-      signal_id: "nasdaq",
-      title: "나스닥 종합 (NASDAQ)",
-      unit: "pt",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/%5EIXIC/",
-      symbol: "^IXIC"
-    },
-    "dow": {
-      signal_id: "dow",
-      title: "다우존스 산업 (DOW)",
-      unit: "pt",
-      mode: "edge",
-      routeLabel: "동적 API (/api/market)",
-      source_name: "Yahoo Finance (Cloudflare Pages Function)",
-      source_url: "https://finance.yahoo.com/quote/%5EDJI/",
-      symbol: "^DJI"
     }
   };
 
@@ -839,14 +789,15 @@
         const fetchedAt = new Date().toISOString();
         let normalized = null;
 
-        if (cfg.signal_id === "usd-krw") {
+        if (cfg.signal_id === "usd-krw" || cfg.signal_id === "jpy-krw-100") {
+          const mult = cfg.signal_id === "jpy-krw-100" ? 100 : 1;
           if (json && json.rates && typeof json.rates.KRW === "number") {
             const srcTime = typeof json.time_last_update_unix === "number"
               ? new Date(json.time_last_update_unix * 1000).toISOString()
               : null;
             normalized = {
               signal_id: cfg.signal_id,
-              normalized_value: Number(json.rates.KRW.toFixed(2)),
+              normalized_value: Number((json.rates.KRW * mult).toFixed(2)),
               unit: cfg.unit,
               source_name: cfg.source_name,
               source_url: cfg.source_url,

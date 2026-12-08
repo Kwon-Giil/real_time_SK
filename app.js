@@ -644,6 +644,7 @@
 
   let liveState = loadState(LIVE_STORAGE_KEY);
   let replayState = loadState(REPLAY_STORAGE_KEY);
+  let livePreviewBySignal = {};
 
   function renderLiveUI() {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
@@ -676,7 +677,8 @@
 
     const signalRows = (liveState.daily_readings || []).filter((r) => r.signal_id === cfg.signal_id);
     const latestForSignal = signalRows.length ? signalRows[signalRows.length - 1] : null;
-    const cur = latestForSignal ? latestForSignal.reading : null;
+    const previewReading = livePreviewBySignal[cfg.signal_id] || null;
+    const cur = previewReading || (latestForSignal ? latestForSignal.reading : null);
 
     if (cur) {
       dom.liveMetricValue.textContent = String(cur.normalized_value);
@@ -688,7 +690,12 @@
       dom.liveTimezone.textContent = cur.record_timezone;
       dom.liveRecordDate.textContent = cur.record_date;
       dom.liveJsonPreview.textContent = JSON.stringify(cur, null, 2);
-      dom.liveDeltaText.textContent = formatComparison(comparisonFor(signalRows, latestForSignal));
+      dom.liveDeltaText.textContent = formatComparison(comparisonFor(signalRows, {
+        signal_id: cur.signal_id,
+        record_date: cur.record_date,
+        normalized_value: cur.normalized_value,
+        unit: cur.unit
+      }));
     } else {
       dom.liveMetricValue.textContent = "--";
       dom.liveMetricUnit.textContent = cfg.unit;
@@ -857,7 +864,7 @@
     return null;
   }
 
-  async function fetchLiveReading() {
+  async function fetchLiveReading({ saveDaily = true } = {}) {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
     dom.btnLiveFetch.disabled = true;
     dom.btnLiveRetry.disabled = true;
@@ -908,7 +915,12 @@
           continue;
         }
 
-        liveState = applySuccessfulReading(liveState, normalized, { prefix: "live" });
+        livePreviewBySignal[cfg.signal_id] = normalized;
+        if (saveDaily) {
+          liveState = applySuccessfulReading(liveState, normalized, { prefix: "live" });
+        } else {
+          liveState.status = { freshness: "fresh", error_code: "none" };
+        }
         succeeded = true;
         break;
       } catch (err) {
@@ -1048,13 +1060,15 @@
       liveState.selected_signal_id = val;
       saveState(LIVE_STORAGE_KEY, liveState);
       renderLiveUI();
+      fetchLiveReading({ saveDaily: false });
     }
   });
 
-  dom.btnLiveFetch.addEventListener("click", fetchLiveReading);
-  dom.btnLiveRetry.addEventListener("click", fetchLiveReading);
+  dom.btnLiveFetch.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
+  dom.btnLiveRetry.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
   dom.btnLiveClear.addEventListener("click", () => {
     const keepSignal = liveState.selected_signal_id;
+    livePreviewBySignal = {};
     liveState = resetBoardState();
     liveState.selected_signal_id = keepSignal;
     saveState(LIVE_STORAGE_KEY, liveState);
@@ -1075,5 +1089,6 @@
     buildFixtureButtons();
     renderLiveUI();
     renderReplayUI();
+    fetchLiveReading({ saveDaily: false });
   });
 })();

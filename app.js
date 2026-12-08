@@ -1075,10 +1075,13 @@
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
+    a.style.display = "none";
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
   }
 
   function escapeCsvCell(val) {
@@ -1091,7 +1094,19 @@
 
   dom.btnDownloadLiveCsv.addEventListener("click", () => {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
-    const rows = (liveState.daily_readings || []).filter((r) => r.signal_id === cfg.signal_id);
+    let rows = (liveState.daily_readings || []).filter((r) => r.signal_id === cfg.signal_id);
+    if (!rows.length && livePreviewBySignal[cfg.signal_id]) {
+      const cur = livePreviewBySignal[cfg.signal_id];
+      rows = [{
+        signal_id: cur.signal_id,
+        record_date: cur.record_date,
+        normalized_value: cur.normalized_value,
+        unit: cur.unit,
+        first_fetched_at: cur.fetched_at,
+        last_fetched_at: cur.fetched_at,
+        reading: cur
+      }];
+    }
     const header = ["signal_id", "record_date(KST)", "normalized_value", "unit", "source_name", "source_url", "source_time", "first_fetched_at", "last_fetched_at"];
     const csvLines = [header.join(",")];
     for (let i = 0; i < rows.length; i++) {
@@ -1116,10 +1131,22 @@
 
   dom.btnDownloadLiveJson.addEventListener("click", () => {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
+    const readings = (liveState.daily_readings && liveState.daily_readings.length)
+      ? liveState.daily_readings
+      : (livePreviewBySignal[cfg.signal_id] ? [{
+          record_id: `preview-${cfg.signal_id}-${livePreviewBySignal[cfg.signal_id].record_date}`,
+          signal_id: cfg.signal_id,
+          record_date: livePreviewBySignal[cfg.signal_id].record_date,
+          normalized_value: livePreviewBySignal[cfg.signal_id].normalized_value,
+          unit: livePreviewBySignal[cfg.signal_id].unit,
+          first_fetched_at: livePreviewBySignal[cfg.signal_id].fetched_at,
+          last_fetched_at: livePreviewBySignal[cfg.signal_id].fetched_at,
+          reading: livePreviewBySignal[cfg.signal_id]
+        }] : []);
     const payload = {
       exported_at: new Date().toISOString(),
       selected_signal_id: cfg.signal_id,
-      daily_readings: liveState.daily_readings || []
+      daily_readings: readings
     };
     triggerFileDownload(`t04_live_backup_${kstDate(new Date().toISOString())}.json`, JSON.stringify(payload, null, 2), "application/json");
   });

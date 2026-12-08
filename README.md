@@ -10,3 +10,5 @@
 1. 이 폴더 전체(`functions/` 폴더 포함)를 GitHub 저장소 루트에 푸시합니다.
 2. Cloudflare Dashboard → **Workers & Pages → Create → Pages → Connect to Git** 선택
 3. 빌드 명령어(Build command)는 비워 두고, 출력 디렉터리(Build output directory)는 `/`로 설정해 배포합니다. (`functions/api/market.js`가 자동으로 `/api/market` 서버리스 함수로 배포됩니다.)
+
+SKT_Aleph

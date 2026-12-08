@@ -122,6 +122,15 @@
           </table>
         </div>
 
+        <div class="action-row">
+          <button id="btnDownloadLiveCsv" class="btn btn-sm" type="button">엑셀용 표 다운로드 (.csv)</button>
+          <button id="btnDownloadLiveJson" class="btn btn-sm" type="button">JSON 백업 다운로드 (.json)</button>
+          <label class="btn btn-sm" for="liveJsonRestoreInput" style="display:inline-flex; align-items:center;">
+            JSON 백업 복원
+            <input id="liveJsonRestoreInput" type="file" accept=".json,application/json" style="display:none;" />
+          </label>
+        </div>
+
         <div>
           <span class="kv-label" style="margin-bottom:4px;">최근 정규화 저장 객체 (normalized-reading.schema.json)</span>
           <pre id="liveJsonPreview" class="pre-box">조회 후 정규화된 저장 데이터가 표시됩니다.</pre>

@@ -622,6 +622,9 @@
     btnLiveClear: document.getElementById("btnLiveClear"),
     liveRowCountBadge: document.getElementById("liveRowCountBadge"),
     liveTableBody: document.getElementById("liveTableBody"),
+    btnDownloadLiveCsv: document.getElementById("btnDownloadLiveCsv"),
+    btnDownloadLiveJson: document.getElementById("btnDownloadLiveJson"),
+    liveJsonRestoreInput: document.getElementById("liveJsonRestoreInput"),
     liveJsonPreview: document.getElementById("liveJsonPreview"),
     replayFreshnessPill: document.getElementById("replayFreshnessPill"),
     replayErrorPill: document.getElementById("replayErrorPill"),
@@ -1066,6 +1069,92 @@
 
   dom.btnLiveFetch.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
   dom.btnLiveRetry.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
+  function triggerFileDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function escapeCsvCell(val) {
+    const s = String(val ?? "");
+    if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  }
+
+  dom.btnDownloadLiveCsv.addEventListener("click", () => {
+    const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
+    const rows = (liveState.daily_readings || []).filter((r) => r.signal_id === cfg.signal_id);
+    const header = ["signal_id", "record_date(KST)", "normalized_value", "unit", "source_name", "source_url", "source_time", "first_fetched_at", "last_fetched_at"];
+    const csvLines = [header.join(",")];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const rd = r.reading || {};
+      csvLines.push([
+        r.signal_id,
+        r.record_date,
+        r.normalized_value,
+        r.unit,
+        rd.source_name || cfg.source_name,
+        rd.source_url || cfg.source_url,
+        rd.source_time || "",
+        r.first_fetched_at || "",
+        r.last_fetched_at || ""
+      ].map(escapeCsvCell).join(","));
+    }
+    // UTF-8 BOM 추가: 한국어 Excel에서 열 때 한글 깨짐 방지
+    const bom = "\uFEFF";
+    triggerFileDownload(`t04_${cfg.signal_id}_daily_${kstDate(new Date().toISOString())}.csv`, bom + csvLines.join("\r\n"), "text/csv;charset=utf-8;");
+  });
+
+  dom.btnDownloadLiveJson.addEventListener("click", () => {
+    const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
+    const payload = {
+      exported_at: new Date().toISOString(),
+      selected_signal_id: cfg.signal_id,
+      daily_readings: liveState.daily_readings || []
+    };
+    triggerFileDownload(`t04_live_backup_${kstDate(new Date().toISOString())}.json`, JSON.stringify(payload, null, 2), "application/json");
+  });
+
+  dom.liveJsonRestoreInput.addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.daily_readings) ? parsed.daily_readings : null);
+        if (!list) {
+          dom.liveJsonPreview.textContent = "복원 실패: 올바른 일별 기록 JSON 형식이 아닙니다.";
+          return;
+        }
+        let restoredState = resetBoardState();
+        restoredState.selected_signal_id = liveState.selected_signal_id;
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const reading = item && item.reading ? item.reading : item;
+          restoredState = applySuccessfulReading(restoredState, reading, { prefix: "live" });
+        }
+        liveState = restoredState;
+        saveState(LIVE_STORAGE_KEY, liveState);
+        renderLiveUI();
+      } catch (_err) {
+        dom.liveJsonPreview.textContent = "복원 실패: JSON 파싱 또는 스키마 검증 오류";
+      } finally {
+        dom.liveJsonRestoreInput.value = "";
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  });
+
   dom.btnLiveClear.addEventListener("click", () => {
     const keepSignal = liveState.selected_signal_id;
     livePreviewBySignal = {};

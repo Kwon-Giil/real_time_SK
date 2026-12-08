@@ -10,30 +10,40 @@
       title: "원/달러 환율 (USD/KRW)",
       unit: "KRW",
       mode: "direct",
-      routeLabel: "공개 CORS 직접 조회",
-      source_name: "ExchangeRate-API Open Access",
-      source_url: "https://open.er-api.com/v6/latest/USD",
-      endpoint: "https://open.er-api.com/v6/latest/USD"
+      routeLabel: "공개 CORS 직접 조회 (ECB/Frankfurter)",
+      source_name: "Frankfurter Exchange Rate API (ECB)",
+      source_url: "https://api.frankfurter.app/latest?from=USD&to=KRW",
+      endpoints: [
+        "https://api.frankfurter.app/latest?from=USD&to=KRW",
+        "https://open.er-api.com/v6/latest/USD",
+        "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json"
+      ]
     },
     "jpy-krw-100": {
       signal_id: "jpy-krw-100",
       title: "원/100엔 환율 (100 JPY/KRW)",
       unit: "KRW",
       mode: "direct",
-      routeLabel: "공개 CORS 직접 조회",
-      source_name: "ExchangeRate-API Open Access",
-      source_url: "https://open.er-api.com/v6/latest/JPY",
-      endpoint: "https://open.er-api.com/v6/latest/JPY"
+      routeLabel: "공개 CORS 직접 조회 (ECB/Frankfurter)",
+      source_name: "Frankfurter Exchange Rate API (ECB)",
+      source_url: "https://api.frankfurter.app/latest?amount=100&from=JPY&to=KRW",
+      endpoints: [
+        "https://api.frankfurter.app/latest?amount=100&from=JPY&to=KRW",
+        "https://open.er-api.com/v6/latest/JPY"
+      ]
     },
     "seoul-temperature-c": {
       signal_id: "seoul-temperature-c",
       title: "서울 현재 기온 (°C)",
       unit: "°C",
       mode: "direct",
-      routeLabel: "공개 CORS 직접 조회",
+      routeLabel: "공개 CORS 직접 조회 (서울 좌표)",
       source_name: "Open-Meteo Seoul Weather API",
-      source_url: "https://open-meteo.com/en/docs",
-      endpoint: "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul"
+      source_url: "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul",
+      endpoints: [
+        "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul",
+        "https://wttr.in/Seoul?format=j1"
+      ]
     }
   };
 
@@ -752,6 +762,101 @@
     }
   }
 
+  function parseSignalPayload(cfg, endpointUrl, json, fetchedAt) {
+    if (cfg.signal_id === "usd-krw" || cfg.signal_id === "jpy-krw-100") {
+      const isHundred = cfg.signal_id === "jpy-krw-100";
+      // 1) Frankfurter 응답: { amount: 1|100, base: "USD"|"JPY", date: "YYYY-MM-DD", rates: { KRW: 1321.17 } }
+      if (endpointUrl.includes("frankfurter.app") && json && json.rates && typeof json.rates.KRW === "number") {
+        const srcTime = typeof json.date === "string" ? new Date(`${json.date}T00:00:00Z`).toISOString() : null;
+        return {
+          signal_id: cfg.signal_id,
+          normalized_value: Number(json.rates.KRW.toFixed(2)),
+          unit: cfg.unit,
+          source_name: cfg.source_name,
+          source_url: cfg.source_url,
+          source_time: srcTime,
+          fetched_at: fetchedAt,
+          record_timezone: "Asia/Seoul",
+          record_date: kstDate(fetchedAt)
+        };
+      }
+      // 2) open.er-api.com 응답
+      if (json && (json.rates || json.conversion_rates)) {
+        const rateMap = json.rates || json.conversion_rates;
+        if (typeof rateMap.KRW === "number") {
+          const mult = isHundred ? 100 : 1;
+          const srcTime = typeof json.time_last_update_unix === "number"
+            ? new Date(json.time_last_update_unix * 1000).toISOString()
+            : null;
+          return {
+            signal_id: cfg.signal_id,
+            normalized_value: Number((rateMap.KRW * mult).toFixed(2)),
+            unit: cfg.unit,
+            source_name: "ExchangeRate-API Open Access",
+            source_url: endpointUrl,
+            source_time: srcTime,
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          };
+        }
+      }
+      // 3) jsDelivr currency-api 응답: { date: "YYYY-MM-DD", usd: { krw: 1321.17 } }
+      if (json && json.usd && typeof json.usd.krw === "number" && !isHundred) {
+        const srcTime = typeof json.date === "string" ? new Date(`${json.date}T00:00:00Z`).toISOString() : null;
+        return {
+          signal_id: cfg.signal_id,
+          normalized_value: Number(json.usd.krw.toFixed(2)),
+          unit: cfg.unit,
+          source_name: "Fawazahmed0 Currency API (CDN)",
+          source_url: endpointUrl,
+          source_time: srcTime,
+          fetched_at: fetchedAt,
+          record_timezone: "Asia/Seoul",
+          record_date: kstDate(fetchedAt)
+        };
+      }
+      return null;
+    }
+
+    if (cfg.signal_id === "seoul-temperature-c") {
+      // 1) Open-Meteo 응답
+      if (json && json.current && typeof json.current.temperature_2m === "number" && typeof json.current.time === "string") {
+        const sourceTimeIso = json.current.time.length === 16 ? `${json.current.time}:00+09:00` : json.current.time;
+        return {
+          signal_id: cfg.signal_id,
+          normalized_value: Number(json.current.temperature_2m),
+          unit: (json.current_units && json.current_units.temperature_2m) || "°C",
+          source_name: cfg.source_name,
+          source_url: cfg.source_url,
+          source_time: new Date(sourceTimeIso).toISOString(),
+          fetched_at: fetchedAt,
+          record_timezone: "Asia/Seoul",
+          record_date: kstDate(fetchedAt)
+        };
+      }
+      // 2) wttr.in Seoul 응답
+      if (json && Array.isArray(json.current_condition) && json.current_condition[0] && json.current_condition[0].temp_C !== undefined) {
+        const tempVal = Number(json.current_condition[0].temp_C);
+        if (Number.isFinite(tempVal)) {
+          return {
+            signal_id: cfg.signal_id,
+            normalized_value: tempVal,
+            unit: "°C",
+            source_name: "wttr.in Seoul Weather",
+            source_url: "https://wttr.in/Seoul?format=j1",
+            source_time: fetchedAt,
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          };
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
   async function fetchLiveReading() {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
     dom.btnLiveFetch.disabled = true;
@@ -766,91 +871,54 @@
       return;
     }
 
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+    const endpoints = cfg.endpoints || [];
+    let lastErrorCode = "offline";
+    let lastRetryAfter = null;
+    let succeeded = false;
 
-    try {
-      const targetUrl = cfg.mode === "edge"
-        ? `/api/market?symbol=${encodeURIComponent(cfg.symbol)}`
-        : cfg.endpoint;
+    for (let i = 0; i < endpoints.length; i++) {
+      const url = endpoints[i];
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
 
-      const res = await fetch(targetUrl, controller ? { signal: controller.signal } : undefined);
-      if (timer) clearTimeout(timer);
+      try {
+        const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        if (timer) clearTimeout(timer);
 
-      if (res.status === 401 || res.status === 403) {
-        liveState = applyError(liveState, "auth");
-      } else if (res.status === 429) {
-        const ra = res.headers && res.headers.get ? Number(res.headers.get("retry-after")) || null : null;
-        liveState = applyError(liveState, "rate_limit", { retry_after_seconds: ra });
-      } else if (!res.ok) {
-        liveState = applyError(liveState, res.status === 404 && cfg.mode === "edge" ? "offline" : "schema_error");
-      } else {
+        if (res.status === 401 || res.status === 403) {
+          lastErrorCode = "auth";
+          continue;
+        }
+        if (res.status === 429) {
+          lastErrorCode = "rate_limit";
+          lastRetryAfter = res.headers && res.headers.get ? Number(res.headers.get("retry-after")) || null : null;
+          continue;
+        }
+        if (!res.ok) {
+          lastErrorCode = "schema_error";
+          continue;
+        }
+
         const json = await res.json();
         const fetchedAt = new Date().toISOString();
-        let normalized = null;
-
-        if (cfg.signal_id === "usd-krw" || cfg.signal_id === "jpy-krw-100") {
-          const mult = cfg.signal_id === "jpy-krw-100" ? 100 : 1;
-          if (json && json.rates && typeof json.rates.KRW === "number") {
-            const srcTime = typeof json.time_last_update_unix === "number"
-              ? new Date(json.time_last_update_unix * 1000).toISOString()
-              : null;
-            normalized = {
-              signal_id: cfg.signal_id,
-              normalized_value: Number((json.rates.KRW * mult).toFixed(2)),
-              unit: cfg.unit,
-              source_name: cfg.source_name,
-              source_url: cfg.source_url,
-              source_time: srcTime,
-              fetched_at: fetchedAt,
-              record_timezone: "Asia/Seoul",
-              record_date: kstDate(fetchedAt)
-            };
-          }
-        } else if (cfg.signal_id === "seoul-temperature-c") {
-          if (json && json.current && typeof json.current.temperature_2m === "number" && typeof json.current.time === "string") {
-            const sourceTimeIso = json.current.time.length === 16 ? `${json.current.time}:00+09:00` : json.current.time;
-            normalized = {
-              signal_id: cfg.signal_id,
-              normalized_value: Number(json.current.temperature_2m),
-              unit: (json.current_units && json.current_units.temperature_2m) || "°C",
-              source_name: cfg.source_name,
-              source_url: cfg.source_url,
-              source_time: new Date(sourceTimeIso).toISOString(),
-              fetched_at: fetchedAt,
-              record_timezone: "Asia/Seoul",
-              record_date: kstDate(fetchedAt)
-            };
-          }
-        } else if (cfg.mode === "edge") {
-          if (json && typeof json.price === "number" && Number.isFinite(json.price)) {
-            normalized = {
-              signal_id: cfg.signal_id,
-              normalized_value: Number(json.price.toFixed(2)),
-              unit: typeof json.unit === "string" && json.unit ? json.unit : cfg.unit,
-              source_name: cfg.source_name,
-              source_url: cfg.source_url,
-              source_time: typeof json.source_time === "string" ? json.source_time : null,
-              fetched_at: fetchedAt,
-              record_timezone: "Asia/Seoul",
-              record_date: kstDate(fetchedAt)
-            };
-          }
-        }
+        const normalized = parseSignalPayload(cfg, url, json, fetchedAt);
 
         if (!normalized) {
-          liveState = applyError(liveState, "schema_error");
-        } else {
-          liveState = applySuccessfulReading(liveState, normalized, { prefix: "live" });
+          lastErrorCode = "schema_error";
+          continue;
         }
+
+        liveState = applySuccessfulReading(liveState, normalized, { prefix: "live" });
+        succeeded = true;
+        break;
+      } catch (err) {
+        if (timer) clearTimeout(timer);
+        lastErrorCode = err && err.name === "AbortError" ? "timeout" : "offline";
       }
-    } catch (err) {
-      if (timer) clearTimeout(timer);
-      if (err && err.name === "AbortError") {
-        liveState = applyError(liveState, "timeout");
-      } else {
-        liveState = applyError(liveState, "offline");
-      }
+    }
+
+    if (!succeeded) {
+      liveState = applyError(liveState, lastErrorCode, { retry_after_seconds: lastRetryAfter });
     }
 
     saveState(LIVE_STORAGE_KEY, liveState);

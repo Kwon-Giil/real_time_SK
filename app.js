@@ -7,6 +7,8 @@
   const SIGNAL_CONFIGS = {
     "usd-krw": {
       signal_id: "usd-krw",
+      flag: "🇺🇸",
+      shortLabel: "미국 USD",
       title: "원/달러 환율 (USD/KRW)",
       unit: "KRW",
       mode: "direct",
@@ -21,6 +23,8 @@
     },
     "jpy-krw-100": {
       signal_id: "jpy-krw-100",
+      flag: "🇯🇵",
+      shortLabel: "일본 100엔",
       title: "원/100엔 환율 (100 JPY/KRW)",
       unit: "KRW",
       mode: "direct",
@@ -32,20 +36,53 @@
         "https://open.er-api.com/v6/latest/JPY"
       ]
     },
+    "eur-krw": {
+      signal_id: "eur-krw",
+      flag: "🇪🇺",
+      shortLabel: "유럽 EUR",
+      title: "유로/원 환율 (EUR/KRW)",
+      unit: "KRW",
+      mode: "direct",
+      routeLabel: "공개 CORS 직접 조회 (ECB/Frankfurter)",
+      source_name: "Frankfurter Exchange Rate API (ECB)",
+      source_url: "https://api.frankfurter.app/latest?from=EUR&to=KRW",
+      endpoints: [
+        "https://api.frankfurter.app/latest?from=EUR&to=KRW",
+        "https://open.er-api.com/v6/latest/EUR"
+      ]
+    },
     "seoul-temperature-c": {
       signal_id: "seoul-temperature-c",
+      flag: "🌡️",
+      shortLabel: "서울 기온",
       title: "서울 현재 기온 (°C)",
       unit: "°C",
       mode: "direct",
       routeLabel: "공개 CORS 직접 조회 (서울 좌표)",
       source_name: "Open-Meteo Seoul Weather API",
-      source_url: "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul",
+      source_url: "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&hourly=temperature_2m&past_days=1&timezone=Asia%2FSeoul",
       endpoints: [
-        "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&timezone=Asia%2FSeoul",
+        "https://api.open-meteo.com/v1/forecast?latitude=37.5665&longitude=126.9780&current=temperature_2m&hourly=temperature_2m&past_days=1&timezone=Asia%2FSeoul",
         "https://wttr.in/Seoul?format=j1"
+      ]
+    },
+    "seoul-pm25": {
+      signal_id: "seoul-pm25",
+      flag: "🌫️",
+      shortLabel: "서울 PM2.5",
+      title: "서울 초미세먼지 (PM2.5)",
+      unit: "µg/m³",
+      mode: "direct",
+      routeLabel: "공개 CORS 직접 조회 (서울 대기질)",
+      source_name: "Open-Meteo Seoul Air Quality API",
+      source_url: "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.5665&longitude=126.9780&current=pm10,pm2_5&hourly=pm2_5&past_days=1&timezone=Asia%2FSeoul",
+      endpoints: [
+        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.5665&longitude=126.9780&current=pm10,pm2_5&hourly=pm2_5&past_days=1&timezone=Asia%2FSeoul"
       ]
     }
   };
+
+  const SIGNAL_ORDER = ["usd-krw", "jpy-krw-100", "eur-krw", "seoul-temperature-c", "seoul-pm25"];
 
   const NORMALIZED_KEYS = Object.freeze([
     "signal_id",
@@ -84,9 +121,9 @@
       action: "다음 조치: 안내된 대기 시간(Retry-After) 이후 '다시 시도'를 눌러 주세요."
     },
     offline: {
-      title: "네트워크 오프라인 또는 동적 API 미배포 (offline)",
-      desc: "인터넷 연결이 끊겼거나, 증시 지수용 동적 엔드포인트(/api/market)가 없는 정적 환경에서 호출되었습니다.",
-      action: "다음 조치: Cloudflare Pages(functions 포함)에 배포하거나, 정적 환경에서는 원/달러 환율·서울 기온을 선택해 조회하세요."
+      title: "네트워크 오프라인 또는 연결 실패 (offline)",
+      desc: "인터넷 연결이 끊겼거나 외부 원천에 연결할 수 없습니다. 직전 정상값과 일별 기록은 보존됩니다.",
+      action: "다음 조치: 네트워크 연결을 확인한 뒤 '다시 시도' 버튼을 눌러 주세요."
     },
     schema_error: {
       title: "응답 형식(스키마) 변경 오류 (schema_error)",
@@ -599,7 +636,8 @@
     tabReplay: document.getElementById("tabReplay"),
     livePanel: document.getElementById("livePanel"),
     replayPanel: document.getElementById("replayPanel"),
-    signalSelect: document.getElementById("signalSelect"),
+    tickerStrip: document.getElementById("tickerStrip"),
+    btnRefreshAll: document.getElementById("btnRefreshAll"),
     liveSignalTitle: document.getElementById("liveSignalTitle"),
     liveRouteBadge: document.getElementById("liveRouteBadge"),
     liveFreshnessPill: document.getElementById("liveFreshnessPill"),
@@ -648,14 +686,110 @@
   let liveState = loadState(LIVE_STORAGE_KEY);
   let replayState = loadState(REPLAY_STORAGE_KEY);
   let livePreviewBySignal = {};
+  let liveStatusBySignal = {};
+  let sparklineBySignal = {};
+
+  function buildSparklineSvg(points, direction) {
+    const clean = (Array.isArray(points) ? points : []).filter((v) => typeof v === "number" && Number.isFinite(v));
+    if (clean.length < 2) {
+      return '<svg class="ticker-spark" viewBox="0 0 60 26" aria-hidden="true"><line x1="2" y1="13" x2="58" y2="13" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>';
+    }
+    const min = Math.min(...clean);
+    const max = Math.max(...clean);
+    const span = max - min || 1;
+    const coords = clean.map((val, idx) => {
+      const x = 2 + (idx / (clean.length - 1)) * 56;
+      const y = 23 - ((val - min) / span) * 19;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const stroke = direction === "increase" ? "#dc2626" : direction === "decrease" ? "#2563eb" : "#64748b";
+    const fill = direction === "increase" ? "rgba(220,38,38,0.12)" : direction === "decrease" ? "rgba(37,99,235,0.12)" : "rgba(100,116,139,0.10)";
+    const areaPoints = `2,24 ${coords.join(" ")} 58,24`;
+    return `<svg class="ticker-spark" viewBox="0 0 60 26" aria-hidden="true"><polygon points="${areaPoints}" fill="${fill}"/><polyline points="${coords.join(" ")}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  function renderTickerStrip() {
+    if (!dom.tickerStrip) return;
+    dom.tickerStrip.innerHTML = "";
+
+    for (const sid of SIGNAL_ORDER) {
+      const cfg = SIGNAL_CONFIGS[sid];
+      if (!cfg) continue;
+      const signalRows = (liveState.daily_readings || []).filter((r) => r.signal_id === sid);
+      const latestSaved = signalRows.length ? signalRows[signalRows.length - 1] : null;
+      const preview = livePreviewBySignal[sid] || null;
+      const cur = preview || (latestSaved ? latestSaved.reading : null);
+      const sigStatus = liveStatusBySignal[sid] || null;
+      const isSelected = liveState.selected_signal_id === sid;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `ticker-card${isSelected ? " is-selected" : ""}`;
+      btn.dataset.signalId = sid;
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+
+      const statusText = sigStatus
+        ? (sigStatus.freshness === "fresh" ? "실시간" : `지연(${sigStatus.error_code})`)
+        : (cur ? "저장됨" : "대기");
+      const dotClass = sigStatus ? sigStatus.freshness : (cur ? "fresh" : "");
+
+      let comp = { state: "insufficient", direction: null, magnitude: null, unit: cfg.unit };
+      if (cur) {
+        comp = comparisonFor(signalRows, {
+          signal_id: cur.signal_id,
+          record_date: cur.record_date,
+          normalized_value: cur.normalized_value,
+          unit: cur.unit
+        });
+      }
+
+      let deltaHtml = '<span class="ticker-delta flat">전일 비교 대기</span>';
+      if (comp.state === "comparable") {
+        const cls = comp.direction === "increase" ? "up" : comp.direction === "decrease" ? "down" : "flat";
+        const arrow = comp.direction === "increase" ? "▲ +" : comp.direction === "decrease" ? "▼ -" : "± ";
+        deltaHtml = `<span class="ticker-delta ${cls}">${arrow}${comp.magnitude} ${comp.unit}</span>`;
+      }
+
+      const fallbackSeries = signalRows.map((r) => r.normalized_value);
+      const series = (sparklineBySignal[sid] && sparklineBySignal[sid].length >= 2)
+        ? sparklineBySignal[sid]
+        : (fallbackSeries.length >= 2 ? fallbackSeries : (cur ? [cur.normalized_value, cur.normalized_value] : []));
+
+      const sparkSvg = buildSparklineSvg(series, comp.direction);
+      const displayVal = cur ? Number(cur.normalized_value).toLocaleString("ko-KR") : "--";
+
+      btn.innerHTML = `
+        <div class="ticker-top">
+          <span class="ticker-name"><span>${cfg.flag}</span><span>${cfg.shortLabel}</span></span>
+          <span class="ticker-status"><span class="status-dot ${dotClass}"></span>${statusText}</span>
+        </div>
+        <div class="ticker-mid">
+          <div><span class="ticker-val">${displayVal}</span><span class="ticker-unit">${cfg.unit}</span></div>
+          ${sparkSvg}
+        </div>
+        ${deltaHtml}
+      `;
+
+      btn.addEventListener("click", () => {
+        if (liveState.selected_signal_id !== sid) {
+          liveState.selected_signal_id = sid;
+          saveState(LIVE_STORAGE_KEY, liveState);
+          renderLiveUI();
+        }
+      });
+
+      dom.tickerStrip.appendChild(btn);
+    }
+  }
 
   function renderLiveUI() {
     const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
-    dom.signalSelect.value = cfg.signal_id;
     dom.liveSignalTitle.textContent = cfg.title;
     dom.liveRouteBadge.textContent = cfg.routeLabel;
 
-    const st = liveState.status;
+    renderTickerStrip();
+
+    const st = liveStatusBySignal[cfg.signal_id] || liveState.status;
     if (!st) {
       dom.liveFreshnessPill.textContent = "조회 전";
       dom.liveFreshnessPill.className = "pill neutral";
@@ -773,24 +907,25 @@
   }
 
   function parseSignalPayload(cfg, endpointUrl, json, fetchedAt) {
-    if (cfg.signal_id === "usd-krw" || cfg.signal_id === "jpy-krw-100") {
+    if (cfg.signal_id === "usd-krw" || cfg.signal_id === "jpy-krw-100" || cfg.signal_id === "eur-krw") {
       const isHundred = cfg.signal_id === "jpy-krw-100";
-      // 1) Frankfurter 응답: { amount: 1|100, base: "USD"|"JPY", date: "YYYY-MM-DD", rates: { KRW: 1321.17 } }
       if (endpointUrl.includes("frankfurter.app") && json && json.rates && typeof json.rates.KRW === "number") {
         const srcTime = typeof json.date === "string" ? new Date(`${json.date}T00:00:00Z`).toISOString() : null;
         return {
-          signal_id: cfg.signal_id,
-          normalized_value: Number(json.rates.KRW.toFixed(2)),
-          unit: cfg.unit,
-          source_name: cfg.source_name,
-          source_url: cfg.source_url,
-          source_time: srcTime,
-          fetched_at: fetchedAt,
-          record_timezone: "Asia/Seoul",
-          record_date: kstDate(fetchedAt)
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: Number(json.rates.KRW.toFixed(2)),
+            unit: cfg.unit,
+            source_name: cfg.source_name,
+            source_url: cfg.source_url,
+            source_time: srcTime,
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: null
         };
       }
-      // 2) open.er-api.com 응답
       if (json && (json.rates || json.conversion_rates)) {
         const rateMap = json.rates || json.conversion_rates;
         if (typeof rateMap.KRW === "number") {
@@ -799,92 +934,123 @@
             ? new Date(json.time_last_update_unix * 1000).toISOString()
             : null;
           return {
+            reading: {
+              signal_id: cfg.signal_id,
+              normalized_value: Number((rateMap.KRW * mult).toFixed(2)),
+              unit: cfg.unit,
+              source_name: "ExchangeRate-API Open Access",
+              source_url: endpointUrl,
+              source_time: srcTime,
+              fetched_at: fetchedAt,
+              record_timezone: "Asia/Seoul",
+              record_date: kstDate(fetchedAt)
+            },
+            sparkline: null
+          };
+        }
+      }
+      if (cfg.signal_id === "usd-krw" && json && json.usd && typeof json.usd.krw === "number") {
+        const srcTime = typeof json.date === "string" ? new Date(`${json.date}T00:00:00Z`).toISOString() : null;
+        return {
+          reading: {
             signal_id: cfg.signal_id,
-            normalized_value: Number((rateMap.KRW * mult).toFixed(2)),
+            normalized_value: Number(json.usd.krw.toFixed(2)),
             unit: cfg.unit,
-            source_name: "ExchangeRate-API Open Access",
+            source_name: "Fawazahmed0 Currency API (CDN)",
             source_url: endpointUrl,
             source_time: srcTime,
             fetched_at: fetchedAt,
             record_timezone: "Asia/Seoul",
             record_date: kstDate(fetchedAt)
-          };
-        }
-      }
-      // 3) jsDelivr currency-api 응답: { date: "YYYY-MM-DD", usd: { krw: 1321.17 } }
-      if (json && json.usd && typeof json.usd.krw === "number" && !isHundred) {
-        const srcTime = typeof json.date === "string" ? new Date(`${json.date}T00:00:00Z`).toISOString() : null;
-        return {
-          signal_id: cfg.signal_id,
-          normalized_value: Number(json.usd.krw.toFixed(2)),
-          unit: cfg.unit,
-          source_name: "Fawazahmed0 Currency API (CDN)",
-          source_url: endpointUrl,
-          source_time: srcTime,
-          fetched_at: fetchedAt,
-          record_timezone: "Asia/Seoul",
-          record_date: kstDate(fetchedAt)
+          },
+          sparkline: null
         };
       }
       return null;
     }
 
     if (cfg.signal_id === "seoul-temperature-c") {
-      // 1) Open-Meteo 응답
       if (json && json.current && typeof json.current.temperature_2m === "number" && typeof json.current.time === "string") {
         const sourceTimeIso = json.current.time.length === 16 ? `${json.current.time}:00+09:00` : json.current.time;
+        const hourlyVals = json.hourly && Array.isArray(json.hourly.temperature_2m)
+          ? json.hourly.temperature_2m.filter((v) => typeof v === "number" && Number.isFinite(v)).slice(-24)
+          : null;
         return {
-          signal_id: cfg.signal_id,
-          normalized_value: Number(json.current.temperature_2m),
-          unit: (json.current_units && json.current_units.temperature_2m) || "°C",
-          source_name: cfg.source_name,
-          source_url: cfg.source_url,
-          source_time: new Date(sourceTimeIso).toISOString(),
-          fetched_at: fetchedAt,
-          record_timezone: "Asia/Seoul",
-          record_date: kstDate(fetchedAt)
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: Number(json.current.temperature_2m),
+            unit: (json.current_units && json.current_units.temperature_2m) || "°C",
+            source_name: cfg.source_name,
+            source_url: cfg.source_url,
+            source_time: new Date(sourceTimeIso).toISOString(),
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: hourlyVals
         };
       }
-      // 2) wttr.in Seoul 응답
       if (json && Array.isArray(json.current_condition) && json.current_condition[0] && json.current_condition[0].temp_C !== undefined) {
         const tempVal = Number(json.current_condition[0].temp_C);
         if (Number.isFinite(tempVal)) {
           return {
-            signal_id: cfg.signal_id,
-            normalized_value: tempVal,
-            unit: "°C",
-            source_name: "wttr.in Seoul Weather",
-            source_url: "https://wttr.in/Seoul?format=j1",
-            source_time: fetchedAt,
-            fetched_at: fetchedAt,
-            record_timezone: "Asia/Seoul",
-            record_date: kstDate(fetchedAt)
+            reading: {
+              signal_id: cfg.signal_id,
+              normalized_value: tempVal,
+              unit: "°C",
+              source_name: "wttr.in Seoul Weather",
+              source_url: "https://wttr.in/Seoul?format=j1",
+              source_time: fetchedAt,
+              fetched_at: fetchedAt,
+              record_timezone: "Asia/Seoul",
+              record_date: kstDate(fetchedAt)
+            },
+            sparkline: null
           };
         }
       }
       return null;
     }
+
+    if (cfg.signal_id === "seoul-pm25") {
+      if (json && json.current && typeof json.current.pm2_5 === "number" && typeof json.current.time === "string") {
+        const sourceTimeIso = json.current.time.length === 16 ? `${json.current.time}:00+09:00` : json.current.time;
+        const hourlyVals = json.hourly && Array.isArray(json.hourly.pm2_5)
+          ? json.hourly.pm2_5.filter((v) => typeof v === "number" && Number.isFinite(v)).slice(-24)
+          : null;
+        return {
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: Number(json.current.pm2_5),
+            unit: (json.current_units && json.current_units.pm2_5) || "µg/m³",
+            source_name: cfg.source_name,
+            source_url: cfg.source_url,
+            source_time: new Date(sourceTimeIso).toISOString(),
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: hourlyVals
+        };
+      }
+      return null;
+    }
+
     return null;
   }
 
-  async function fetchLiveReading({ saveDaily = true } = {}) {
-    const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
-    dom.btnLiveFetch.disabled = true;
-    dom.btnLiveRetry.disabled = true;
-
+  async function fetchSingleSignal(cfg, { saveDaily = false } = {}) {
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      liveState = applyError(liveState, "offline");
-      saveState(LIVE_STORAGE_KEY, liveState);
-      renderLiveUI();
-      dom.btnLiveFetch.disabled = false;
-      dom.btnLiveRetry.disabled = false;
-      return;
+      liveStatusBySignal[cfg.signal_id] = { freshness: "stale", error_code: "offline" };
+      if (cfg.signal_id === liveState.selected_signal_id) {
+        liveState = applyError(liveState, "offline");
+      }
+      return false;
     }
 
     const endpoints = cfg.endpoints || [];
     let lastErrorCode = "offline";
     let lastRetryAfter = null;
-    let succeeded = false;
 
     for (let i = 0; i < endpoints.length; i++) {
       const url = endpoints[i];
@@ -911,35 +1077,57 @@
 
         const json = await res.json();
         const fetchedAt = new Date().toISOString();
-        const normalized = parseSignalPayload(cfg, url, json, fetchedAt);
+        const parsed = parseSignalPayload(cfg, url, json, fetchedAt);
 
-        if (!normalized) {
+        if (!parsed || !parsed.reading) {
           lastErrorCode = "schema_error";
           continue;
         }
 
-        livePreviewBySignal[cfg.signal_id] = normalized;
+        livePreviewBySignal[cfg.signal_id] = parsed.reading;
+        if (parsed.sparkline && parsed.sparkline.length >= 2) {
+          sparklineBySignal[cfg.signal_id] = parsed.sparkline;
+        }
+        liveStatusBySignal[cfg.signal_id] = { freshness: "fresh", error_code: "none" };
+
         if (saveDaily) {
-          liveState = applySuccessfulReading(liveState, normalized, { prefix: "live" });
-        } else {
+          liveState = applySuccessfulReading(liveState, parsed.reading, { prefix: "live" });
+        } else if (cfg.signal_id === liveState.selected_signal_id) {
           liveState.status = { freshness: "fresh", error_code: "none" };
         }
-        succeeded = true;
-        break;
+        return true;
       } catch (err) {
         if (timer) clearTimeout(timer);
         lastErrorCode = err && err.name === "AbortError" ? "timeout" : "offline";
       }
     }
 
-    if (!succeeded) {
+    liveStatusBySignal[cfg.signal_id] = { freshness: "stale", error_code: lastErrorCode };
+    if (cfg.signal_id === liveState.selected_signal_id) {
       liveState = applyError(liveState, lastErrorCode, { retry_after_seconds: lastRetryAfter });
     }
+    return false;
+  }
 
+  async function fetchLiveReading({ saveDaily = true } = {}) {
+    const cfg = SIGNAL_CONFIGS[liveState.selected_signal_id] || SIGNAL_CONFIGS["usd-krw"];
+    dom.btnLiveFetch.disabled = true;
+    dom.btnLiveRetry.disabled = true;
+    await fetchSingleSignal(cfg, { saveDaily });
     saveState(LIVE_STORAGE_KEY, liveState);
     renderLiveUI();
     dom.btnLiveFetch.disabled = false;
     dom.btnLiveRetry.disabled = false;
+  }
+
+  async function fetchAllLiveSignals({ saveDaily = false } = {}) {
+    if (dom.btnRefreshAll) dom.btnRefreshAll.disabled = true;
+    await Promise.allSettled(
+      SIGNAL_ORDER.map((sid) => fetchSingleSignal(SIGNAL_CONFIGS[sid], { saveDaily }))
+    );
+    saveState(LIVE_STORAGE_KEY, liveState);
+    renderLiveUI();
+    if (dom.btnRefreshAll) dom.btnRefreshAll.disabled = false;
   }
 
   function executeFixtureById(fixtureId) {
@@ -1044,31 +1232,24 @@
   }
 
   dom.tabLive.addEventListener("click", () => {
-    dom.tabLive.setAttribute("aria-selected", "true");
-    dom.tabReplay.setAttribute("aria-selected", "false");
     dom.livePanel.classList.remove("hidden");
     dom.replayPanel.classList.add("hidden");
+    dom.tabReplay.classList.remove("hidden");
   });
 
   dom.tabReplay.addEventListener("click", () => {
-    dom.tabLive.setAttribute("aria-selected", "false");
-    dom.tabReplay.setAttribute("aria-selected", "true");
     dom.livePanel.classList.add("hidden");
     dom.replayPanel.classList.remove("hidden");
+    dom.tabReplay.classList.add("hidden");
   });
 
-  dom.signalSelect.addEventListener("change", (e) => {
-    const val = e.target.value;
-    if (SIGNAL_CONFIGS[val]) {
-      liveState.selected_signal_id = val;
-      saveState(LIVE_STORAGE_KEY, liveState);
-      renderLiveUI();
-      fetchLiveReading({ saveDaily: false });
-    }
-  });
+  if (dom.btnRefreshAll) {
+    dom.btnRefreshAll.addEventListener("click", () => fetchAllLiveSignals({ saveDaily: false }));
+  }
 
   dom.btnLiveFetch.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
   dom.btnLiveRetry.addEventListener("click", () => fetchLiveReading({ saveDaily: true }));
+
   function triggerFileDownload(filename, content, mimeType) {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -1124,7 +1305,6 @@
         r.last_fetched_at || ""
       ].map(escapeCsvCell).join(","));
     }
-    // UTF-8 BOM 추가: 한국어 Excel에서 열 때 한글 깨짐 방지
     const bom = "\uFEFF";
     triggerFileDownload(`t04_${cfg.signal_id}_daily_${kstDate(new Date().toISOString())}.csv`, bom + csvLines.join("\r\n"), "text/csv;charset=utf-8;");
   });
@@ -1185,6 +1365,8 @@
   dom.btnLiveClear.addEventListener("click", () => {
     const keepSignal = liveState.selected_signal_id;
     livePreviewBySignal = {};
+    liveStatusBySignal = {};
+    sparklineBySignal = {};
     liveState = resetBoardState();
     liveState.selected_signal_id = keepSignal;
     saveState(LIVE_STORAGE_KEY, liveState);
@@ -1205,6 +1387,6 @@
     buildFixtureButtons();
     renderLiveUI();
     renderReplayUI();
-    fetchLiveReading({ saveDaily: false });
+    fetchAllLiveSignals({ saveDaily: false });
   });
 })();

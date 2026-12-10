@@ -7,8 +7,9 @@
   const SIGNAL_CONFIGS = {
     "usd-krw": {
       signal_id: "usd-krw",
-      flag: "🇺🇸",
-      shortLabel: "미국 USD",
+      shortLabel: "원/달러",
+      group: "환율",
+      mark: "USD",
       title: "원/달러 환율 (USD/KRW)",
       unit: "KRW",
       mode: "direct",
@@ -23,8 +24,9 @@
     },
     "jpy-krw-100": {
       signal_id: "jpy-krw-100",
-      flag: "🇯🇵",
-      shortLabel: "일본 100엔",
+      shortLabel: "원/100엔",
+      group: "환율",
+      mark: "JPY",
       title: "원/100엔 환율 (100 JPY/KRW)",
       unit: "KRW",
       mode: "direct",
@@ -38,8 +40,9 @@
     },
     "eur-krw": {
       signal_id: "eur-krw",
-      flag: "🇪🇺",
-      shortLabel: "유럽 EUR",
+      shortLabel: "유로/원",
+      group: "환율",
+      mark: "EUR",
       title: "유로/원 환율 (EUR/KRW)",
       unit: "KRW",
       mode: "direct",
@@ -53,8 +56,9 @@
     },
     "seoul-temperature-c": {
       signal_id: "seoul-temperature-c",
-      flag: "🌡️",
       shortLabel: "서울 기온",
+      group: "날씨",
+      mark: "°C",
       title: "서울 현재 기온 (°C)",
       unit: "°C",
       mode: "direct",
@@ -68,8 +72,9 @@
     },
     "seoul-pm25": {
       signal_id: "seoul-pm25",
-      flag: "🌫️",
-      shortLabel: "서울 PM2.5",
+      shortLabel: "초미세먼지",
+      group: "대기",
+      mark: "PM",
       title: "서울 초미세먼지 (PM2.5)",
       unit: "µg/m³",
       mode: "direct",
@@ -79,10 +84,38 @@
       endpoints: [
         "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=37.5665&longitude=126.9780&current=pm10,pm2_5&hourly=pm2_5&past_days=1&timezone=Asia%2FSeoul"
       ]
+    },
+    "samsung-005930": {
+      signal_id: "samsung-005930",
+      group: "시세",
+      mark: "삼전",
+      shortLabel: "삼성전자",
+      title: "삼성전자 주가 (005930)",
+      unit: "KRW",
+      mode: "direct",
+      routeLabel: "공개 CORS 직접 조회 (KRX 시세)",
+      source_name: "TradingView (KRX:005930)",
+      source_url: "https://www.tradingview.com/symbols/KRX-005930/",
+      endpoints: [
+        "https://scanner.tradingview.com/korea/scan",
+        "https://aikstockdata.com/data/public/s/005930_history.json",
+        "https://aikstockdata.com/data/public/s/005930.json"
+      ],
+      request: {
+        method: "POST",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "text/plain"
+        },
+        body: JSON.stringify({
+          symbols: { tickers: ["KRX:005930"] },
+          columns: ["close", "change", "change_abs"]
+        })
+      }
     }
   };
 
-  const SIGNAL_ORDER = ["usd-krw", "jpy-krw-100", "eur-krw", "seoul-temperature-c", "seoul-pm25"];
+  const SIGNAL_ORDER = ["usd-krw", "jpy-krw-100", "eur-krw", "samsung-005930", "seoul-temperature-c", "seoul-pm25"];
 
   const NORMALIZED_KEYS = Object.freeze([
     "signal_id",
@@ -688,11 +721,12 @@
   let livePreviewBySignal = {};
   let liveStatusBySignal = {};
   let sparklineBySignal = {};
+  let marketMoveBySignal = {};
 
   function buildSparklineSvg(points, direction) {
     const clean = (Array.isArray(points) ? points : []).filter((v) => typeof v === "number" && Number.isFinite(v));
     if (clean.length < 2) {
-      return '<svg class="ticker-spark" viewBox="0 0 60 26" aria-hidden="true"><line x1="2" y1="13" x2="58" y2="13" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>';
+      return '<svg class="ticker-spark" viewBox="0 0 60 26" preserveAspectRatio="none" aria-hidden="true"><line x1="2" y1="13" x2="58" y2="13" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="2 2"/></svg>';
     }
     const min = Math.min(...clean);
     const max = Math.max(...clean);
@@ -705,7 +739,7 @@
     const stroke = direction === "increase" ? "#dc2626" : direction === "decrease" ? "#2563eb" : "#64748b";
     const fill = direction === "increase" ? "rgba(220,38,38,0.12)" : direction === "decrease" ? "rgba(37,99,235,0.12)" : "rgba(100,116,139,0.10)";
     const areaPoints = `2,24 ${coords.join(" ")} 58,24`;
-    return `<svg class="ticker-spark" viewBox="0 0 60 26" aria-hidden="true"><polygon points="${areaPoints}" fill="${fill}"/><polyline points="${coords.join(" ")}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return `<svg class="ticker-spark" viewBox="0 0 60 26" preserveAspectRatio="none" aria-hidden="true"><polygon points="${areaPoints}" fill="${fill}"/><polyline points="${coords.join(" ")}" fill="none" stroke="${stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
 
   function renderTickerStrip() {
@@ -728,9 +762,14 @@
       btn.dataset.signalId = sid;
       btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
 
-      const statusText = sigStatus
-        ? (sigStatus.freshness === "fresh" ? "실시간" : `지연(${sigStatus.error_code})`)
-        : (cur ? "저장됨" : "대기");
+      const settledClose = cur && typeof cur.source_url === "string" && cur.source_url.includes("aikstockdata.com") && cur.source_time;
+      const statusText = sigStatus && sigStatus.freshness !== "fresh"
+        ? `지연(${sigStatus.error_code})`
+        : (settledClose
+          ? `${kstDate(cur.source_time).slice(5).replace("-", "/")} 종가`
+          : (cfg.signal_id === "samsung-005930" && cur
+            ? "시세"
+            : (sigStatus && sigStatus.freshness === "fresh" ? "실시간" : (cur ? "저장됨" : "대기"))));
       const dotClass = sigStatus ? sigStatus.freshness : (cur ? "fresh" : "");
 
       let comp = { state: "insufficient", direction: null, magnitude: null, unit: cfg.unit };
@@ -743,11 +782,19 @@
         });
       }
 
+      const marketMove = marketMoveBySignal[sid] || null;
       let deltaHtml = '<span class="ticker-delta flat">전일 비교 대기</span>';
       if (comp.state === "comparable") {
         const cls = comp.direction === "increase" ? "up" : comp.direction === "decrease" ? "down" : "flat";
         const arrow = comp.direction === "increase" ? "▲ +" : comp.direction === "decrease" ? "▼ -" : "± ";
         deltaHtml = `<span class="ticker-delta ${cls}">${arrow}${comp.magnitude} ${comp.unit}</span>`;
+      } else if (marketMove && Number.isFinite(marketMove.change)) {
+        const cls = marketMove.change > 0 ? "up" : marketMove.change < 0 ? "down" : "flat";
+        const arrow = marketMove.change > 0 ? "▲ " : marketMove.change < 0 ? "▼ " : "";
+        const mag = Math.abs(marketMove.change).toLocaleString("ko-KR");
+        const pct = Number.isFinite(marketMove.pct) ? ` (${marketMove.pct > 0 ? "+" : ""}${marketMove.pct}%)` : "";
+        const unitWord = cfg.unit === "KRW" ? "원" : ` ${cfg.unit}`;
+        deltaHtml = `<span class="ticker-delta ${cls}">${arrow}${mag}${unitWord}${pct}</span>`;
       }
 
       const fallbackSeries = signalRows.map((r) => r.normalized_value);
@@ -755,19 +802,29 @@
         ? sparklineBySignal[sid]
         : (fallbackSeries.length >= 2 ? fallbackSeries : (cur ? [cur.normalized_value, cur.normalized_value] : []));
 
-      const sparkSvg = buildSparklineSvg(series, comp.direction);
+      const sparkDir = comp.state === "comparable"
+        ? comp.direction
+        : (marketMove && marketMove.change > 0 ? "increase" : marketMove && marketMove.change < 0 ? "decrease" : null);
+      const sparkSvg = buildSparklineSvg(series, sparkDir);
       const displayVal = cur ? Number(cur.normalized_value).toLocaleString("ko-KR") : "--";
 
       btn.innerHTML = `
         <div class="ticker-top">
-          <span class="ticker-name"><span>${cfg.flag}</span><span>${cfg.shortLabel}</span></span>
+          <span class="ticker-mark">${cfg.mark}</span>
+          <span class="ticker-id">
+            <span class="ticker-kicker">${cfg.group}</span>
+            <span class="ticker-name">${cfg.shortLabel}</span>
+          </span>
           <span class="ticker-status"><span class="status-dot ${dotClass}"></span>${statusText}</span>
         </div>
         <div class="ticker-mid">
-          <div><span class="ticker-val">${displayVal}</span><span class="ticker-unit">${cfg.unit}</span></div>
-          ${sparkSvg}
+          <span class="ticker-val">${displayVal}</span>
+          <span class="ticker-unit">${cfg.unit}</span>
         </div>
-        ${deltaHtml}
+        <div class="ticker-foot">
+          ${deltaHtml}
+        </div>
+        ${sparkSvg}
       `;
 
       btn.addEventListener("click", () => {
@@ -1036,6 +1093,81 @@
       return null;
     }
 
+    if (cfg.signal_id === "samsung-005930") {
+      const tradeIso = (ymd) => {
+        const s = String(ymd || "");
+        if (!/^\d{8}$/.test(s)) return null;
+        return new Date(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T15:30:00+09:00`).toISOString();
+      };
+      const liveRow = json && Array.isArray(json.data) ? json.data.find((row) => row && row.s === "KRX:005930") : null;
+      if (liveRow && Array.isArray(liveRow.d) && typeof liveRow.d[0] === "number" && Number.isFinite(liveRow.d[0])) {
+        const close = Number(liveRow.d[0]);
+        const pct = typeof liveRow.d[1] === "number" && Number.isFinite(liveRow.d[1]) ? Number(liveRow.d[1].toFixed(2)) : null;
+        const change = typeof liveRow.d[2] === "number" && Number.isFinite(liveRow.d[2]) ? Number(liveRow.d[2].toFixed(2)) : null;
+        const prev = change === null ? null : Number((close - change).toFixed(2));
+        return {
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: close,
+            unit: cfg.unit,
+            source_name: cfg.source_name,
+            source_url: cfg.source_url,
+            source_time: fetchedAt,
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: prev === null ? [close, close] : [prev, close],
+          marketMove: change === null ? null : { change, pct }
+        };
+      }
+      if (json && Array.isArray(json.rows) && json.rows.length) {
+        const rows = json.rows.filter((row) => Array.isArray(row) && typeof row[1] === "number" && Number.isFinite(row[1]));
+        if (!rows.length) return null;
+        const last = rows[rows.length - 1];
+        const prev = rows.length >= 2 ? rows[rows.length - 2] : null;
+        const close = Number(last[1]);
+        const change = prev ? Number((close - Number(prev[1])).toFixed(2)) : null;
+        const pct = prev && Number(prev[1]) !== 0 ? Number(((change / Number(prev[1])) * 100).toFixed(2)) : null;
+        return {
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: close,
+            unit: cfg.unit,
+            source_name: "한국주식데이터 (확정 종가)",
+            source_url: "https://aikstockdata.com/s/005930",
+            source_time: tradeIso(last[0]),
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: rows.slice(-30).map((row) => row[1]),
+          marketMove: change === null ? null : { change, pct }
+        };
+      }
+      if (json && json.quote && typeof json.quote.close === "number" && Number.isFinite(json.quote.close)) {
+        const quote = json.quote;
+        const change = typeof quote.change === "number" && Number.isFinite(quote.change) ? quote.change : null;
+        const pct = typeof quote.change_pct === "number" && Number.isFinite(quote.change_pct) ? quote.change_pct : null;
+        return {
+          reading: {
+            signal_id: cfg.signal_id,
+            normalized_value: Number(quote.close),
+            unit: cfg.unit,
+            source_name: "한국주식데이터 (확정 종가)",
+            source_url: "https://aikstockdata.com/s/005930",
+            source_time: tradeIso(quote.as_of),
+            fetched_at: fetchedAt,
+            record_timezone: "Asia/Seoul",
+            record_date: kstDate(fetchedAt)
+          },
+          sparkline: null,
+          marketMove: change === null ? null : { change, pct }
+        };
+      }
+      return null;
+    }
+
     return null;
   }
 
@@ -1058,7 +1190,13 @@
       const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
 
       try {
-        const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        const init = controller ? { signal: controller.signal } : {};
+        if (cfg.request && url.indexOf("scanner.tradingview.com") !== -1) {
+          init.method = cfg.request.method || "POST";
+          init.headers = cfg.request.headers;
+          init.body = cfg.request.body;
+        }
+        const res = await fetch(url, init);
         if (timer) clearTimeout(timer);
 
         if (res.status === 401 || res.status === 403) {
@@ -1087,6 +1225,9 @@
         livePreviewBySignal[cfg.signal_id] = parsed.reading;
         if (parsed.sparkline && parsed.sparkline.length >= 2) {
           sparklineBySignal[cfg.signal_id] = parsed.sparkline;
+        }
+        if (parsed.marketMove && Number.isFinite(parsed.marketMove.change)) {
+          marketMoveBySignal[cfg.signal_id] = parsed.marketMove;
         }
         liveStatusBySignal[cfg.signal_id] = { freshness: "fresh", error_code: "none" };
 
@@ -1367,6 +1508,7 @@
     livePreviewBySignal = {};
     liveStatusBySignal = {};
     sparklineBySignal = {};
+    marketMoveBySignal = {};
     liveState = resetBoardState();
     liveState.selected_signal_id = keepSignal;
     saveState(LIVE_STORAGE_KEY, liveState);
